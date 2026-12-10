@@ -16,7 +16,7 @@
 
 Claude Code の hooks エンジンには次の規則がある。破ると plugin が「runaway」として外され、`/ja` と `ja⇄en` が消える (戻すには `/reload-plugins`)。テストの harness はこの unload を再現しないので、テストが通っても安心できない。
 
-- 1 回の dispatch には 10 秒の budget がある。普通の promise やタイマーを待つ時間は budget に数えられる。hook 自身の `$` 呼び出し (`$.process.run` など) を待つ時間は数えられない。
+- 1 回の dispatch には 10 秒の budget がある (JIT のない build では 40 秒。`claude plugin test` も 40 秒で動く)。普通の promise やタイマーを待つ時間は budget に数えられる。hook 自身の `$` 呼び出し (`$.process.run` など) を待つ時間は数えられない。ただし `$.clock.sleep` の待ちは例外で、budget に数えられる。
 - budget が切れた (または abort された) 後も 5 秒以上 hook が動いていると overrun になる。overrun が 2 回続くと plugin が外される。
 
 そのため:
@@ -24,7 +24,7 @@ Claude Code の hooks エンジンには次の規則がある。破ると plugin
 - `$` 呼び出し以外の待ちは、すべて `boundedWait` (`hooks/lib/pipeline.js`) を通し、期限を `next.budget.remainingMs` より短くする。
 - `$` 呼び出しの待ちは `untilAborted(…, next.signal)` (`hooks/lib/doc.js`) を通し、abort されたらすぐ戻る。
 - 返信の表示の重い処理は、`session.start` から起動する worker と、最後の dispatch のまとめ (最大 `OUTPUT_FINAL_MAX_MS`) で行う。プロンプトの翻訳中は、表示側は新しい翻訳を始めない。
-- テストで遅いデーモンを模すときは `mock.clock` を使う。
+- テストで遅いデーモンを模すときは `mock.clock` を使う。最後のまとめの期限切れを確かめるテストは、budget の長さに頼らないよう 40 秒より先まで時計を進める。
 
 ### 手動の確認 (unload の再現)
 

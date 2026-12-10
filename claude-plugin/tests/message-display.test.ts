@@ -188,8 +188,13 @@ interface ClockedHarness {
   toasts: string[]
   logs: string[]
   slow: Set<string>
+  slowMs: number
   failing: Set<string>
 }
+
+// The final batch waits as long as the hook budget allows, which is 10 s or 40 s depending on the
+// build, so a test of a missed final deadline advances past the larger one.
+const PAST_ANY_BUDGET_MS = 45000
 
 // The fakes answer on the mock clock: the harness holds every hook to its budget in real time.
 function setupClocked(on: any): ClockedHarness {
@@ -200,6 +205,7 @@ function setupClocked(on: any): ClockedHarness {
     toasts: [],
     logs: [],
     slow: new Set(['Slow.']),
+    slowMs: 30000,
     failing: new Set(),
   }
   mock.env(on, { TMPDIR: '/tmp' })
@@ -225,7 +231,7 @@ function setupClocked(on: any): ClockedHarness {
     h.events.push('run')
     h.runs.push(e)
     const text = e.init.stdin ?? ''
-    if (h.slow.has(text)) await h.clock.sleep(30000)
+    if (h.slow.has(text)) await h.clock.sleep(h.slowMs)
     if (h.failing.has(text)) return { value: { exitCode: 1, stdout: '', stderr: 'error: model_load_failed: x\n' } }
     return { value: { exitCode: 0, stdout: done(`JA:${text}`), stderr: '' } }
   })
@@ -268,12 +274,13 @@ test('the final batch translates queued blocks itself', async ($, on) => {
 
 test('the final batch shows an in-flight block that misses its deadline as written, with a notice', async ($, on) => {
   const h = setupClocked(on)
+  h.slowMs = 3 * PAST_ANY_BUDGET_MS
   await turnOn($)
   const first = show($, 'm1', 'Slow.\n\n')
   await elapse(h, 2000)
   expect(await first).toEqual({ displayContent: '' })
   const last = show($, 'm1', '', true)
-  await elapse(h, 8000)
+  await elapse(h, PAST_ANY_BUDGET_MS)
   expect(await last).toEqual({ displayContent: 'Slow.\n\n' })
   expect(h.toasts.length).toBe(1)
   expect(h.toasts[0]).toContain('英語のまま')
@@ -622,7 +629,7 @@ test('no display call starts between two text segments of a prompt', { options: 
 
 test('the worker starts no doc retry for a block the final batch already showed', async ($, on) => {
   const h = setupTimed(on)
-  h.delays.set('Slow.', 30000)
+  h.delays.set('Slow.', 3 * PAST_ANY_BUDGET_MS)
   h.reply = (run) => {
     if (isDoc(run)) return docReply(`DOC:${run.init.stdin}\n`)
     if (run.init.stdin === 'Slow.') return singleReply('途中まで', 'length')
@@ -633,9 +640,9 @@ test('the worker starts no doc retry for a block the final batch already showed'
   await pass(h, 2000)
   expect(await first).toEqual({ displayContent: '' })
   const last = show($, 'm1', '', true)
-  await pass(h, 8000)
+  await pass(h, PAST_ANY_BUDGET_MS)
   expect(await last).toEqual({ displayContent: 'Slow.\n\n' })
-  await pass(h, 20000)
+  await pass(h, 3 * PAST_ANY_BUDGET_MS)
   await pass(h, 0)
   expect(runKinds(h)).toEqual(['single:Slow.'])
   const next = show($, 'm2', 'Next.\n\n')
